@@ -1,5 +1,5 @@
 import pickle
-from typing import Optional
+from typing import Optional, List, Any
 
 from job_hive.queue.base import BaseQueue
 from job_hive.core import Status
@@ -103,6 +103,10 @@ class RedisQueue(BaseQueue):
             key = as_string(key)
             job_decode_mapping[key] = pickle.loads(value) if key in {'args', 'kwargs', 'result',
                                                                      'error'} else as_string(value)
+        if 'pipeline_position' in job_decode_mapping:
+            job_decode_mapping['pipeline_position'] = int(job_decode_mapping['pipeline_position'])
+        if 'pipeline_total' in job_decode_mapping:
+            job_decode_mapping['pipeline_total'] = int(job_decode_mapping['pipeline_total'])
         return job_decode_mapping
 
     @property

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Optional
 from job_hive.core import Status
 from job_hive.job import Job
 from job_hive.logger import LiveLogger
+from job_hive.pipeline import Pipeline
 from job_hive.utils import get_now
 
 if TYPE_CHECKING:
@@ -61,6 +62,13 @@ Started work...
                         job.query["status"] = Status.SUCCESS.value
                         self.logger.info(f"Successes job: {job.job_id}")
                         self._queue.ttl(job.job_id, result_ttl)
+                        if job.pipeline_id and job.pipeline_position + 1 < job.pipeline_total:
+                            Pipeline.enqueue_next_from_redis(
+                                job.pipeline_id,
+                                job.pipeline_position + 1,
+                                future.result(),
+                                self._queue
+                            )
                     except Exception as e:
                         job.query["error"] = "{}\n{}".format(e, traceback.format_exc())
                         job.query["status"] = Status.FAILURE.value
@@ -88,6 +96,15 @@ Started work...
             if job.status in (Status.SUCCESS, Status.FAILURE):
                 return job
             time.sleep(5)
+
+    def wait_pipeline(self, pipeline: 'Pipeline') -> Optional['Job']:
+        """
+        Wait for the entire pipeline to complete and return the last job.
+        """
+        if len(pipeline) == 0:
+            return None
+        last_job_id = pipeline.last_job.job_id
+        return self.wait(last_job_id)
 
     def task(self):
         def decorator(func):
@@ -117,6 +134,18 @@ Started work...
         with group:
             self._queue.enqueue(*group.jobs)
         return group
+
+    def pipeline_commit(self, pipeline: 'Pipeline'):
+        """
+        Commit a pipeline of jobs to the queue.
+        Uses Pipeline.store_jobs() to handle all Redis operations.
+        Only the first job is enqueued; subsequent jobs will be enqueued after the previous one completes.
+        """
+        with pipeline:
+            if len(pipeline) == 0:
+                raise ValueError("Pipeline is empty")
+            pipeline.store_jobs(self._queue)
+        return pipeline
 
     def __len__(self) -> int:
         return self._queue.size
