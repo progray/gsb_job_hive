@@ -1,3 +1,4 @@
+import pickle
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor
@@ -12,6 +13,7 @@ from job_hive.utils import get_now
 if TYPE_CHECKING:
     from job_hive.queue import RedisQueue
     from job_hive import Group
+    from job_hive import Pipeline
 
 
 class HiveWork:
@@ -57,10 +59,13 @@ Started work...
                         continue
                     job.query["ended_at"] = get_now()
                     try:
-                        job.query["result"] = str(future.result())
+                        result = future.result()
+                        job.query["result"] = str(result)
                         job.query["status"] = Status.SUCCESS.value
                         self.logger.info(f"Successes job: {job.job_id}")
                         self._queue.ttl(job.job_id, result_ttl)
+                        if job._pipeline_id is not None:
+                            self._handle_pipeline_next_step(job, result)
                     except Exception as e:
                         job.query["error"] = "{}\n{}".format(e, traceback.format_exc())
                         job.query["status"] = Status.FAILURE.value
@@ -117,6 +122,69 @@ Started work...
         with group:
             self._queue.enqueue(*group.jobs)
         return group
+
+    def pipeline_commit(self, pipeline: 'Pipeline', ttl: int = 24 * 60 * 60):
+        """
+        Commit a pipeline of jobs to the queue.
+        Jobs will execute sequentially, with each job's output becoming the next job's input.
+        """
+        with pipeline:
+            self._store_pipeline(pipeline, ttl)
+            first_job = pipeline.jobs[0]
+            self._queue.enqueue(first_job)
+        return pipeline
+
+    def _store_pipeline(self, pipeline: 'Pipeline', ttl: int = 24 * 60 * 60):
+        """
+        Store pipeline metadata in redis for later retrieval.
+        """
+        pipeline_data = {
+            "pipeline_id": pipeline.pipeline_id,
+            "jobs": [job.dumps() for job in pipeline.jobs],
+        }
+        key = f"hive:pipeline:{pipeline.pipeline_id}"
+        self._queue.conn.hset(
+            name=key,
+            key="data",
+            value=pickle.dumps(pipeline_data)
+        )
+        self._queue.conn.expire(name=key, time=ttl)
+
+    def _get_pipeline(self, pipeline_id: str) -> Optional['Pipeline']:
+        """
+        Retrieve pipeline metadata from redis.
+        """
+        data = self._queue.conn.hget(
+            name=f"hive:pipeline:{pipeline_id}",
+            key="data"
+        )
+        if not data:
+            return None
+        pipeline_data = pickle.loads(data)
+        from job_hive.pipeline import Pipeline
+        jobs = [Job._loads(job_data) for job_data in pipeline_data["jobs"]]
+        pipeline = Pipeline(*jobs)
+        pipeline._pipeline_id = pipeline_data["pipeline_id"]
+        return pipeline
+
+    def _handle_pipeline_next_step(self, job: 'Job', result: any):
+        """
+        Handle the next step in a pipeline after a job completes.
+        """
+        if job._pipeline_id is None:
+            return
+
+        pipeline = self._get_pipeline(job._pipeline_id)
+        if pipeline is None:
+            return
+
+        next_job = pipeline.get_next_job(job._pipeline_step)
+        if next_job is None:
+            return
+
+        next_job._args = (result,)
+        next_job._kwargs = {}
+        self._queue.enqueue(next_job)
 
     def __len__(self) -> int:
         return self._queue.size
