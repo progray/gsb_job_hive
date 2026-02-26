@@ -52,8 +52,20 @@ class Job:
     def error(self) -> Any:
         return self.query.get("error", None)
 
+    @property
+    def pipeline_id(self) -> Optional[str]:
+        return self.query.get("pipeline_id", None)
+
+    @property
+    def pipeline_position(self) -> int:
+        return self.query.get("pipeline_position", -1)
+
+    @property
+    def pipeline_total(self) -> int:
+        return self.query.get("pipeline_total", 0)
+
     def dumps(self) -> dict:
-        return {
+        result = {
             "job_id": self.job_id,
             "func": self.func,
             "args": self._dumps(self._args),
@@ -65,6 +77,11 @@ class Job:
             "result": self._dumps(self.result),
             "error": self._dumps(self.error),
         }
+        if self.pipeline_id:
+            result["pipeline_id"] = self.pipeline_id
+            result["pipeline_position"] = self.pipeline_position
+            result["pipeline_total"] = self.pipeline_total
+        return result
 
     @staticmethod
     def _loads(obj: dict) -> 'Job':
@@ -75,7 +92,7 @@ class Job:
         )
         job.job_id = obj["job_id"]
 
-        for key in ["created_at", "ended_at", "started_at", "status", "result", "error"]:
+        for key in ["created_at", "ended_at", "started_at", "status", "result", "error", "pipeline_id", "pipeline_position", "pipeline_total"]:
             job.query[key] = obj.get(key, '')
         return job
 
