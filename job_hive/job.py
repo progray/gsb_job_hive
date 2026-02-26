@@ -18,6 +18,12 @@ class Job:
             "created_at": get_now(),
         }
         self._kwargs = kwargs
+        
+        # Pipeline 相关属性（简化版）
+        self._pipeline_id: Optional[str] = None
+        self._pipeline_index: int = 0
+        self._total_jobs: int = 0
+        self._is_pipeline_job: bool = False
 
     @staticmethod
     def _get_func_path(func):
@@ -53,7 +59,7 @@ class Job:
         return self.query.get("error", None)
 
     def dumps(self) -> dict:
-        return {
+        data = {
             "job_id": self.job_id,
             "func": self.func,
             "args": self._dumps(self._args),
@@ -65,6 +71,12 @@ class Job:
             "result": self._dumps(self.result),
             "error": self._dumps(self.error),
         }
+        # 序列化 pipeline 相关属性（简化版）
+        data["pipeline_id"] = self._pipeline_id or ""
+        data["pipeline_index"] = str(self._pipeline_index)
+        data["total_jobs"] = str(self._total_jobs)
+        data["is_pipeline_job"] = "1" if self._is_pipeline_job else "0"
+        return data
 
     @staticmethod
     def _loads(obj: dict) -> 'Job':
@@ -77,6 +89,13 @@ class Job:
 
         for key in ["created_at", "ended_at", "started_at", "status", "result", "error"]:
             job.query[key] = obj.get(key, '')
+        
+        # 反序列化 pipeline 相关属性（简化版）
+        job._pipeline_id = obj.get("pipeline_id") or None
+        job._pipeline_index = int(obj.get("pipeline_index", "0"))
+        job._total_jobs = int(obj.get("total_jobs", "0"))
+        job._is_pipeline_job = obj.get("is_pipeline_job") == "1"
+        
         return job
 
     @staticmethod
@@ -99,10 +118,26 @@ class Job:
         }, indent=4, ensure_ascii=False)
 
     def __call__(self, *args, **kwargs):
+        """标准执行方式，使用创建时的参数"""
         func = import_attribute(self.func)
         if hasattr(func, '__wrapped__'):
             func = func.__wrapped__
         return func(*self._args, **self._kwargs)
+    
+    def execute_with_input(self, input_data: Any = None):
+        """
+        Pipeline 执行方式：使用 input_data 作为唯一参数
+        忽略创建时的原始参数
+        """
+        func = import_attribute(self.func)
+        if hasattr(func, '__wrapped__'):
+            func = func.__wrapped__
+        
+        # Pipeline 任务使用 input_data 作为唯一参数
+        if input_data is not None:
+            return func(input_data)
+        else:
+            return func()
 
     def __repr__(self):
         return f"[Job {self.job_id}]"
