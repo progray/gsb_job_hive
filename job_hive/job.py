@@ -18,6 +18,8 @@ class Job:
             "created_at": get_now(),
         }
         self._kwargs = kwargs
+        self._pipeline_id: Optional[str] = None
+        self._pipeline_step: int = 0
 
     @staticmethod
     def _get_func_path(func):
@@ -64,6 +66,8 @@ class Job:
             "status": self.status,
             "result": self._dumps(self.result),
             "error": self._dumps(self.error),
+            "pipeline_id": self._pipeline_id,
+            "pipeline_step": self._pipeline_step,
         }
 
     @staticmethod
@@ -77,6 +81,8 @@ class Job:
 
         for key in ["created_at", "ended_at", "started_at", "status", "result", "error"]:
             job.query[key] = obj.get(key, '')
+        job._pipeline_id = obj.get("pipeline_id")
+        job._pipeline_step = obj.get("pipeline_step", 0)
         return job
 
     @staticmethod
